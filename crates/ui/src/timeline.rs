@@ -32,6 +32,10 @@ pub struct TimelineView {
 	polls: crate::polls::Cards,
 	pub(super) poll_action: Option<(Id, client_core::polls::Action)>,
 	pub(super) forward_request: Option<Id>,
+	pub(super) picked_msgs: BTreeSet<Id>,
+	pub(super) last_picked_msg: Option<Id>,
+	pub(super) copy_toon_request: Option<Id>,
+	pub(super) word_react_request: Option<(Id, egui::Pos2, bool)>,
 	pub(super) sticker_request: Option<Id>,
 	pub(super) browse_sticker: Option<model::Sticker>,
 	pub(super) component_viewing: Option<(Id, u64)>,
@@ -5302,6 +5306,81 @@ impl TimelineView {
 						&& ui.input_mut(|input| {
 							input.consume_key(egui::Modifiers::SHIFT, egui::Key::F10)
 						});
+					let picked = self.picked_msgs.contains(&id);
+					if picked {
+						ui.painter().set(
+							background,
+							egui::Shape::rect_filled(
+								rect,
+								0.0,
+								egui::Color32::from_rgba_unmultiplied(88, 101, 242, 34),
+							),
+						);
+						ui.painter().rect_filled(
+							egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
+							0.0,
+							egui::Color32::from_rgb(88, 101, 242),
+						);
+					}
+					if hovered || picked {
+						let cb_rect = egui::Rect::from_center_size(
+							egui::pos2(rect.left() + 12.0, rect.top() + 14.0),
+							egui::vec2(16.0, 16.0),
+						);
+						let cb_resp = ui
+							.interact(
+								cb_rect,
+								ui.scope_id().with(("pick-msg", id)),
+								egui::Sense::click(),
+							)
+							.on_hover_cursor(egui::CursorIcon::PointingHand)
+							.on_hover_text("Select message (Shift+Click for range)");
+						let fill = if picked {
+							egui::Color32::from_rgb(88, 101, 242)
+						} else {
+							egui::Color32::from_rgba_unmultiplied(24, 26, 36, 210)
+						};
+						ui.painter().rect_filled(cb_rect, 4.0, fill);
+						ui.painter().rect_stroke(
+							cb_rect,
+							4.0,
+							egui::Stroke::new(
+								1.2,
+								if picked {
+									egui::Color32::from_rgb(130, 145, 255)
+								} else {
+									egui::Color32::from_rgba_unmultiplied(255, 255, 255, 130)
+								},
+							),
+							egui::StrokeKind::Inside,
+						);
+						if picked {
+							ui.painter().text(
+								cb_rect.center(),
+								egui::Align2::CENTER_CENTER,
+								"✓",
+								egui::FontId::proportional(11.0),
+								egui::Color32::WHITE,
+							);
+						}
+						if cb_resp.clicked() {
+							let shift_pick = ui.input(|i| i.modifiers.shift);
+							if shift_pick
+								&& let Some(anchor) = self.last_picked_msg
+								&& let (Some(a), Some(b)) = (
+									self.rows.iter().position(|(r, _)| *r == anchor),
+									self.rows.iter().position(|(r, _)| *r == id),
+								) {
+								let (start, end) = if a <= b { (a, b) } else { (b, a) };
+								for &(row_id, _) in &self.rows[start..=end] {
+									self.picked_msgs.insert(row_id);
+								}
+							} else if !self.picked_msgs.remove(&id) {
+								self.picked_msgs.insert(id);
+							}
+							self.last_picked_msg = Some(id);
+						}
+					}
 					let context_menu = pointer_menu || keyboard_menu;
 					if context_menu
 						|| hovered
@@ -5309,18 +5388,20 @@ impl TimelineView {
 						|| keyboard_focus.as_ref().is_some_and(|r| r.id == focus.id)
 						|| retained
 					{
-						ui.painter().set(
-							background,
-							egui::Shape::rect_filled(
-								rect,
-								0.0,
-								if let Some(mark) = marked {
-									crate::design::row_highlight(ui, mark, 0.16)
-								} else {
-									crate::design::row_highlight(ui, colors.hover, 0.7)
-								},
-							),
-						);
+						if !picked {
+							ui.painter().set(
+								background,
+								egui::Shape::rect_filled(
+									rect,
+									0.0,
+									if let Some(mark) = marked {
+										crate::design::row_highlight(ui, mark, 0.16)
+									} else {
+										crate::design::row_highlight(ui, colors.hover, 0.7)
+									},
+								),
+							);
+						}
 						if let Some(rect) = time_rect {
 							ui.painter().text(
 								rect.center(),
@@ -5433,7 +5514,7 @@ impl TimelineView {
 									+ usize::from(can_delete)
 							} else {
 								(if react { 4 } else { 1 })
-									+ 2
+									+ 4
 									+ usize::from(translate)
 									+ usize::from(own)
 							} + plugin_buttons;
@@ -5633,6 +5714,52 @@ impl TimelineView {
 									.clicked()
 							{
 								selected_reply = Some(id);
+							}
+							if !shift {
+								let (copy_rect, copy_resp) = toolbar.allocate_exact_size(
+									egui::vec2(26.0, 26.0),
+									egui::Sense::click(),
+								);
+								let tint = if copy_resp.hovered() {
+									colors.text_strong
+								} else {
+									colors.muted
+								};
+								crate::icons::paint(
+									toolbar.painter(),
+									crate::icons::Icon::Copy,
+									copy_rect.shrink(5.5),
+									tint,
+								);
+								if copy_resp
+									.on_hover_cursor(egui::CursorIcon::PointingHand)
+									.on_hover_text("Copy as TOON")
+									.clicked()
+								{
+									self.copy_toon_request = Some(id);
+								}
+							}
+							if !shift {
+								let wr = toolbar
+									.add(
+										egui::Button::new(
+											RichText::new("A+")
+												.size(11.5)
+												.strong()
+												.color(colors.muted),
+										)
+										.frame(false)
+										.min_size(egui::vec2(26.0, 26.0)),
+									)
+									.on_hover_cursor(egui::CursorIcon::PointingHand)
+									.on_hover_text("Word React (Shift+Click for instant react)");
+								if wr.clicked() {
+									self.word_react_request = Some((
+										id,
+										wr.rect.center_top(),
+										toolbar.input(|i| i.modifiers.shift),
+									));
+								}
 							}
 							// Plugin buttons placed in the toolbar, after Reply as in Discord.
 							for action in self
@@ -9060,7 +9187,7 @@ mod tests {
 			none,
 		);
 		let toolbar = view.toolbar.unwrap().1;
-		assert_eq!(toolbar.width(), 240.0);
+		assert_eq!(toolbar.width(), 300.0);
 		// The first quick reaction toggles through the shared reaction path.
 		for events in click(toolbar.left_center() + egui::vec2(14.0, 0.0), none) {
 			render(&mut view, &mut state, events, none);

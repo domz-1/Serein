@@ -7658,6 +7658,8 @@ dependencies = [
  "pulldown-cmark",
  "resvg",
  "ruzstd",
+ "serde",
+ "serde_json",
  "skrifa",
  "spellbook",
  "sys-locale",

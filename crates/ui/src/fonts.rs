@@ -1019,6 +1019,45 @@ fn cjk() -> Vec<u8> {
 	font
 }
 
+#[cfg(all(target_os = "linux", not(test)))]
+fn system_arabic_font() -> Option<Vec<u8>> {
+	use std::process::Command;
+	let mut candidates = Vec::new();
+	if let Ok(out) = Command::new("gsettings")
+		.args(["get", "org.gnome.desktop.interface", "font-name"])
+		.output()
+		&& out.status.success()
+	{
+		let raw = String::from_utf8_lossy(&out.stdout);
+		let trimmed = raw.trim().trim_matches('\'');
+		let family = trimmed
+			.rsplit_once(' ')
+			.filter(|(_, size)| size.parse::<f32>().is_ok())
+			.map_or(trimmed, |(name, _)| name)
+			.trim();
+		if !family.is_empty() {
+			candidates.push(family.to_owned());
+		}
+	}
+	candidates.push("The Year of Handicrafts".to_owned());
+	candidates.push(":lang=ar".to_owned());
+	for query in candidates {
+		if let Ok(out) = Command::new("fc-match")
+			.args(["-f", "%{file}\n", &query])
+			.output()
+			&& out.status.success()
+		{
+			let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+			if !path.is_empty()
+				&& let Ok(bytes) = std::fs::read(&path)
+			{
+				return Some(bytes);
+			}
+		}
+	}
+	None
+}
+
 fn definitions(with_cjk: bool) -> FontDefinitions {
 	let mut definitions = FontDefinitions::default();
 	// Inter leads proportional text; two heavier faces provide Discord-style emphasis
@@ -1053,6 +1092,18 @@ fn definitions(with_cjk: bool) -> FontDefinitions {
 			("Noto Sans CJK", data)
 		})
 		.into_iter()
+		.chain({
+			#[cfg(all(target_os = "linux", not(test)))]
+			{
+				system_arabic_font()
+					.map(|bytes| ("System Arabic", FontData::from_owned(bytes)))
+					.into_iter()
+			}
+			#[cfg(not(all(target_os = "linux", not(test))))]
+			{
+				std::iter::empty()
+			}
+		})
 		.chain([
 			("Noto Sans Arabic", FontData::from_static(ARABIC)),
 			("Noto Sans Math", FontData::from_static(MATH)),

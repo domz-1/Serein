@@ -26,6 +26,7 @@ fn destinations(state: &State, query: &str) -> Vec<Id> {
 #[derive(Default)]
 pub(super) struct ForwardDialog {
 	source: Option<(u64, Id, Id)>,
+	extra_sources: Vec<Id>,
 	query: String,
 	note: String,
 	targets: Vec<Id>,
@@ -44,6 +45,29 @@ impl ForwardDialog {
 		{
 			*self = Self {
 				source: Some((state.generation, channel, message)),
+				extra_sources: Vec::new(),
+				results: destinations(state, ""),
+				focus: true,
+				..Self::default()
+			};
+		}
+	}
+
+	pub fn open_multi(&mut self, state: &State, messages: &[Id]) {
+		let mut ordered: Vec<Id> = messages
+			.iter()
+			.copied()
+			.filter(|&id| state.can_forward(id))
+			.collect();
+		ordered.sort_unstable_by_key(|id| id.0);
+		let Some(&first) = ordered.first() else {
+			return;
+		};
+		if let Some(channel) = state.selected {
+			*self = Self {
+				source: Some((state.generation, channel, first)),
+				extra_sources: ordered.into_iter().skip(1).collect(),
+				results: destinations(state, ""),
 				focus: true,
 				..Self::default()
 			};
@@ -296,7 +320,10 @@ impl ForwardDialog {
 			});
 		});
 		if submit {
-			let outgoing = state.prepare_forward(message, &self.targets, &self.note);
+			let mut outgoing = state.prepare_forward(message, &self.targets, &self.note);
+			for &extra in &self.extra_sources {
+				outgoing.extend(state.prepare_forward(extra, &self.targets, ""));
+			}
 			self.error = outgoing.is_empty().then_some(state.status);
 			for command in &outgoing {
 				if let Command::Forward { channel, nonce, .. }

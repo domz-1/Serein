@@ -39,6 +39,7 @@ mod recovery_demo;
 #[cfg(all(debug_assertions, feature = "demo"))]
 pub use recovery_demo::check as debug_resume_send_check;
 pub mod design;
+pub mod discord_hacker;
 mod embeds;
 mod extension_account_actions;
 mod extension_actions;
@@ -416,6 +417,7 @@ pub struct MessagingUi {
 	scroll: scroll::Session,
 	side_press: scroll::SidePress,
 	timeline: timeline::TimelineView,
+	pub hacker: discord_hacker::HackerState,
 	edit_modified: Option<(Id, Id, bool)>,
 	edit_undo_cleared: bool,
 	edit_widget_id: Option<egui::Id>,
@@ -6217,6 +6219,7 @@ impl MessagingUi {
 			self.search.results_visible(state) && state.selected.is_some() && !selected_voice;
 		let show_members = !selected_voice
 			&& !search_open
+			&& !self.hacker.config.hide_members
 			&& state.selected.is_some()
 			&& if wide_members {
 				*self.members_preference(state)
@@ -6737,6 +6740,8 @@ impl MessagingUi {
 						.text_styles
 						.insert(egui::TextStyle::Body, body);
 				}
+				std::mem::swap(&mut self.timeline.picked_msgs, &mut self.hacker.picked_msgs);
+				self.timeline.last_picked_msg = self.hacker.last_picked_msg;
 				self.timeline.show_with_scroll(
 					ui,
 					state,
@@ -6746,6 +6751,8 @@ impl MessagingUi {
 					self.pending_upload.as_ref(),
 					&mut self.scroll,
 				);
+				std::mem::swap(&mut self.timeline.picked_msgs, &mut self.hacker.picked_msgs);
+				self.hacker.last_picked_msg = self.timeline.last_picked_msg;
 				if let Some(style) = normal_style {
 					ui.set_style(style);
 				}
@@ -7117,6 +7124,52 @@ impl MessagingUi {
 				// A suppressed action never reached the worker; allow it after the overlay closes.
 				self.timeline.auto_read_attempt = None;
 			}
+		}
+
+		if let Some(id) = self.timeline.copy_toon_request.take()
+			&& let Some(msg) = state.timeline.get(id)
+		{
+			let item = discord_hacker::export_message_from(state, msg);
+			ctx.copy_text(discord_hacker::serialize_toon(&[item]));
+			self.hacker.set_toast("Copied message as TOON");
+		}
+		if let Some((id, anchor, shift)) = self.timeline.word_react_request.take() {
+			if shift {
+				let word = self.hacker.config.react_word.clone();
+				self.hacker.enqueue_word_react(id, &word);
+			} else {
+				self.hacker.word_react_popover = Some(discord_hacker::WordReactPopover {
+					message_id: id,
+					anchor,
+					input: self.hacker.config.react_word.clone(),
+					just_opened: true,
+				});
+			}
+		}
+		if !self.hacker.picked_msgs.is_empty()
+			&& !ctx.egui_wants_keyboard_input()
+			&& ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::C))
+		{
+			discord_hacker::copy_messages_to_clipboard(
+				&ctx,
+				state,
+				&mut self.hacker,
+				discord_hacker::ExportFormat::Toon,
+			);
+		}
+		self.hacker.drain_react_queue(&ctx, state, &mut commands);
+		discord_hacker::word_react_popover_ui(&ctx, &mut self.hacker);
+		let mut dock_zoom = self.reading_preferences.zoom_percent;
+		let (fwd_multi, zoom_changed) =
+			discord_hacker::hacker_dock_ui(&ctx, state, &mut self.hacker, &mut dock_zoom);
+		if fwd_multi {
+			let ids: Vec<Id> = self.hacker.picked_msgs.iter().copied().collect();
+			self.forwarding.open_multi(state, &ids);
+		}
+		if zoom_changed {
+			let mut prefs = self.reading_preferences;
+			prefs.zoom_percent = dock_zoom;
+			self.apply_reading_preferences(&ctx, prefs);
 		}
 
 		if let Some(message) = self.timeline.forward_request.take() {

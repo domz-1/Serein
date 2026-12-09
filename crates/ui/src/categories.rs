@@ -627,9 +627,10 @@ impl MessagingUi {
 	pub(super) fn channel_list(&mut self, ui: &mut egui::Ui, state: &mut State) -> Option<Id> {
 		let voice_users = crate::profiles::voice_users(state);
 		let language = self.language;
-		let hide_muted = self
-			.guild
-			.is_some_and(|guild| state.hides_muted_channels(guild) == Some(true));
+		let hide_muted = self.hacker.config.hide_muted
+			|| self
+				.guild
+				.is_some_and(|guild| state.hides_muted_channels(guild) == Some(true));
 		let scope = Scope::of(self.guild);
 		let shortcuts_available = self.shortcuts_available(state);
 		let now = now_ms();
@@ -701,7 +702,7 @@ impl MessagingUi {
 					Row::Channel(_, _, true) => parent_kept,
 					Row::Channel(channel, ..) => {
 						parent_kept = focus == Some(Some(channel.id))
-							|| state.guild_channel_muted(channel.id) != Some(true);
+							|| !state.any_channel_muted(channel.id);
 						parent_kept
 					}
 					_ => true,

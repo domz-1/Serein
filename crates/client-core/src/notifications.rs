@@ -422,6 +422,32 @@ impl State {
 		}
 		muted.or_else(|| (self.demo || setting.is_some()).then_some(false))
 	}
+	/// Returns true if a guild channel (or its parent category) or a DM/Group DM is muted.
+	pub fn any_channel_muted(&self, channel: Id) -> bool {
+		let Some(ch) = self.channel(channel) else {
+			return false;
+		};
+		if ch.guild.is_some() {
+			if self.guild_channel_muted(channel) == Some(true) {
+				return true;
+			}
+			if let Some(parent) = ch.parent_id
+				&& self.guild_channel_muted(parent) == Some(true)
+			{
+				return true;
+			}
+			return false;
+		}
+		let Some(setting) = self.notification_preferences.setting(None) else {
+			return false;
+		};
+		let muted = setting
+			.channels
+			.iter()
+			.find(|(id, ..)| *id == channel)
+			.and_then(|(_, muted, _)| *muted);
+		muted == Some(true) && !setting.mute_expired(channel)
+	}
 	pub fn channel_notification_level(&self, channel: Id) -> Option<u8> {
 		let guild = self.channel(channel)?.guild?;
 		let setting = self.notification_preferences.setting(Some(guild))?;
