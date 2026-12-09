@@ -6740,7 +6740,12 @@ impl MessagingUi {
 						.text_styles
 						.insert(egui::TextStyle::Body, body);
 				}
+				self.hacker.record_message_snapshots(state);
+				if state.preserve_deleted_messages != self.hacker.config.save_deleted_edited {
+					state.set_preserve_deleted_messages(self.hacker.config.save_deleted_edited);
+				}
 				std::mem::swap(&mut self.timeline.picked_msgs, &mut self.hacker.picked_msgs);
+				std::mem::swap(&mut self.timeline.edit_history, &mut self.hacker.edit_history);
 				self.timeline.last_picked_msg = self.hacker.last_picked_msg;
 				self.timeline.show_with_scroll(
 					ui,
@@ -6751,6 +6756,7 @@ impl MessagingUi {
 					self.pending_upload.as_ref(),
 					&mut self.scroll,
 				);
+				std::mem::swap(&mut self.timeline.edit_history, &mut self.hacker.edit_history);
 				std::mem::swap(&mut self.timeline.picked_msgs, &mut self.hacker.picked_msgs);
 				self.hacker.last_picked_msg = self.timeline.last_picked_msg;
 				if let Some(style) = normal_style {
@@ -7146,9 +7152,19 @@ impl MessagingUi {
 				});
 			}
 		}
+		let text_copied = ctx.output(|o| {
+			o.commands
+				.iter()
+				.any(|c| matches!(c, egui::OutputCommand::CopyText(_)))
+		});
+		let copy_triggered = ctx.input(|i| {
+			i.events.iter().any(|e| matches!(e, egui::Event::Copy))
+				|| (i.modifiers.command && i.key_pressed(egui::Key::C))
+		});
 		if !self.hacker.picked_msgs.is_empty()
-			&& !ctx.egui_wants_keyboard_input()
-			&& ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::C))
+			&& copy_triggered
+			&& !crate::select::has_selection(&ctx)
+			&& !text_copied
 		{
 			discord_hacker::copy_messages_to_clipboard(
 				&ctx,

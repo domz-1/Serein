@@ -36,6 +36,7 @@ pub struct TimelineView {
 	pub(super) last_picked_msg: Option<Id>,
 	pub(super) copy_toon_request: Option<Id>,
 	pub(super) word_react_request: Option<(Id, egui::Pos2, bool)>,
+	pub(super) edit_history: HashMap<Id, Vec<String>>,
 	pub(super) sticker_request: Option<Id>,
 	pub(super) browse_sticker: Option<model::Sticker>,
 	pub(super) component_viewing: Option<(Id, u64)>,
@@ -4680,6 +4681,20 @@ impl TimelineView {
 													.small()
 													.color(colors.muted),
 												);
+											}
+											if let Some(history) = self.edit_history.get(&id)
+												&& !history.is_empty()
+											{
+												for prev in history {
+													ui.label(
+														RichText::new(format!("(before edit): {prev}"))
+															.size(12.5)
+															.italics()
+															.color(egui::Color32::from_rgb(
+																205, 145, 145,
+															)),
+													);
+												}
 											}
 											let blur_spoilers = self.spoiler_media_style
 												== model::SpoilerMediaStyle::Blur;

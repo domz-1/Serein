@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,7 @@ pub struct HackerConfig {
 	pub hide_muted: bool,
 	pub hide_members: bool,
 	pub rtl_arabic: bool,
+	pub save_deleted_edited: bool,
 	pub react_word: String,
 }
 
@@ -27,6 +28,7 @@ impl Default for HackerConfig {
 			hide_muted: !cfg!(test),
 			hide_members: !cfg!(test),
 			rtl_arabic: true,
+			save_deleted_edited: !cfg!(test),
 			react_word: "DONE".to_owned(),
 		}
 	}
@@ -46,6 +48,8 @@ pub struct HackerState {
 	pub last_picked_msg: Option<Id>,
 	pub dock_open: bool,
 	pub word_react_popover: Option<WordReactPopover>,
+	pub edit_history: HashMap<Id, Vec<String>>,
+	seen_messages: HashMap<Id, String>,
 	react_queue: VecDeque<(Id, String, Instant)>,
 	toast: Option<(String, Instant)>,
 	loaded: bool,
@@ -65,6 +69,8 @@ impl HackerState {
 			last_picked_msg: None,
 			dock_open: false,
 			word_react_popover: None,
+			edit_history: HashMap::new(),
+			seen_messages: HashMap::new(),
 			react_queue: VecDeque::new(),
 			toast: None,
 			loaded: false,
@@ -80,19 +86,70 @@ impl HackerState {
 		Some(base.join("serein").join("discord-hacker.json"))
 	}
 
+	fn edits_path() -> Option<PathBuf> {
+		let base = std::env::var_os("XDG_CONFIG_HOME")
+			.map(PathBuf::from)
+			.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+		Some(base.join("serein").join("discord-hacker-edits.json"))
+	}
+
 	pub fn load_config(&mut self) {
 		if self.loaded {
 			return;
 		}
 		self.loaded = true;
-		let Some(path) = Self::config_path() else {
-			return;
-		};
-		let Ok(bytes) = std::fs::read(&path) else {
-			return;
-		};
-		if let Ok(cfg) = serde_json::from_slice::<HackerConfig>(&bytes) {
+		if let Some(path) = Self::config_path()
+			&& let Ok(bytes) = std::fs::read(&path)
+			&& let Ok(cfg) = serde_json::from_slice::<HackerConfig>(&bytes)
+		{
 			self.config = cfg;
+		}
+		if let Some(path) = Self::edits_path()
+			&& let Ok(bytes) = std::fs::read(&path)
+			&& let Ok(edits) = serde_json::from_slice::<HashMap<u64, Vec<String>>>(&bytes)
+		{
+			self.edit_history = edits.into_iter().map(|(k, v)| (Id(k), v)).collect();
+		}
+	}
+
+	fn save_edits(&self) {
+		let Some(path) = Self::edits_path() else {
+			return;
+		};
+		if let Some(parent) = path.parent() {
+			let _ = std::fs::create_dir_all(parent);
+		}
+		let map: HashMap<u64, &Vec<String>> =
+			self.edit_history.iter().map(|(k, v)| (k.0, v)).collect();
+		if let Ok(json) = serde_json::to_vec(&map) {
+			let _ = std::fs::write(&path, json);
+		}
+	}
+
+	pub fn record_message_snapshots(&mut self, state: &State) {
+		if !self.config.save_deleted_edited {
+			return;
+		}
+		let mut changed = false;
+		for msg in state.timeline.iter() {
+			if msg.content.is_empty() {
+				continue;
+			}
+			if let Some(prev) = self.seen_messages.get_mut(&msg.id) {
+				if *prev != msg.content {
+					let entry = self.edit_history.entry(msg.id).or_default();
+					if entry.last().is_none_or(|last| last != prev) {
+						entry.push(prev.clone());
+						changed = true;
+					}
+					*prev = msg.content.clone();
+				}
+			} else {
+				self.seen_messages.insert(msg.id, msg.content.clone());
+			}
+		}
+		if changed {
+			self.save_edits();
 		}
 	}
 
@@ -848,6 +905,12 @@ pub fn hacker_dock_ui(
 					glass_toggle(ui, "Hide members & activity", &mut hacker.config.hide_members);
 				ui.add_space(3.0);
 				changed |= glass_toggle(ui, "Arabic RTL", &mut hacker.config.rtl_arabic);
+				ui.add_space(3.0);
+				changed |= glass_toggle(
+					ui,
+					"Save deleted & edited",
+					&mut hacker.config.save_deleted_edited,
+				);
 				if changed {
 					hacker.save_config();
 				}
